@@ -64,11 +64,20 @@ def _create_results_table() -> object:
     return resource.Table("probe-results")
 
 
-def _store(table: object, url: str, region: str, when: datetime, *, ok: bool) -> None:
+def _store(
+    table: object,
+    url: str,
+    region: str,
+    when: datetime,
+    *,
+    ok: bool,
+    slow: bool = False,
+    latency_ms: float = 10.0,
+) -> None:
     status_code = 200 if ok else 503
     error = None if ok else "HTTP 503"
     write_observations(
-        [ProbeResult(url, status_code, 10.0, ok, error)],
+        [ProbeResult(url, status_code, latency_ms, ok, error, slow=slow)],
         table,
         region=region,
         observed_at=when,
@@ -129,6 +138,22 @@ def test_read_quorum_uses_the_latest_sample_in_the_window(aws_credentials: None)
     assert result.missing == ()
 
 
+def test_read_quorum_degrades_a_slow_majority(aws_credentials: None) -> None:
+    with mock_aws():
+        table = _create_results_table()
+        when = NOW - timedelta(minutes=1)
+        _store(table, URL, "us-west-2", when, ok=True, slow=True, latency_ms=1500)
+        _store(table, URL, "us-east-1", when, ok=True, slow=True, latency_ms=1800)
+        _store(table, URL, "eu-west-1", when, ok=True, latency_ms=20)
+        result = read_quorum(table, URL, now=NOW)
+
+    assert result.status == "degraded"
+    assert result.up == ("eu-west-1",)
+    assert result.degraded == ("us-west-2", "us-east-1")
+    assert result.down == ()
+    assert result.missing == ()
+
+
 def test_read_quorum_is_unknown_when_only_one_region_is_fresh(aws_credentials: None) -> None:
     with mock_aws():
         table = _create_results_table()
@@ -185,6 +210,21 @@ def test_observation_from_item_rejects_a_bad_item(item: dict[str, object]) -> No
         observation_from_item(item)
 
 
+def test_observation_from_item_without_slow_is_not_slow() -> None:
+    observed = observation_from_item({"sk": "2026-11-16T13:19:00.000000Z#us-east-1", "ok": True})
+
+    assert observed.region == "us-east-1"
+    assert observed.ok is True
+    assert observed.slow is False
+
+
+def test_observation_from_item_rejects_a_non_bool_slow() -> None:
+    with pytest.raises(ValueError, match="slow"):
+        observation_from_item(
+            {"sk": "2026-11-16T13:19:00.000000Z#us-east-1", "ok": True, "slow": 1}
+        )
+
+
 def test_handler_returns_the_quorum(
     aws_credentials: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,6 +243,7 @@ def test_handler_returns_the_quorum(
         "endpoint": URL,
         "status": "up",
         "up": ["us-west-2", "us-east-1"],
+        "degraded": [],
         "down": ["eu-west-1"],
         "missing": [],
     }

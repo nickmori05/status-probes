@@ -15,10 +15,11 @@ def _obs(
     region: str,
     *,
     ok: bool = True,
+    slow: bool = False,
     minutes_ago: int = 1,
     delta: timedelta = timedelta(0),
 ) -> Observation:
-    return Observation(region, NOW - timedelta(minutes=minutes_ago) + delta, ok)
+    return Observation(region, NOW - timedelta(minutes=minutes_ago) + delta, ok, slow)
 
 
 def test_two_up_holds_when_one_region_is_down() -> None:
@@ -218,3 +219,87 @@ def test_aware_datetime_from_another_zone_is_compared_in_utc() -> None:
 def test_freshness_must_be_positive() -> None:
     with pytest.raises(ValueError):
         aggregate([], now=NOW, freshness=timedelta(0))
+
+
+def test_two_slow_regions_are_degraded() -> None:
+    result = aggregate(
+        [
+            _obs("us-west-2", slow=True),
+            _obs("eu-west-1", ok=False),
+            _obs("us-east-1", slow=True),
+        ],
+        now=NOW,
+    )
+
+    assert result.status == "degraded"
+    assert result.up == ()
+    assert result.degraded == ("us-west-2", "us-east-1")
+    assert result.down == ("eu-west-1",)
+    assert result.missing == ()
+
+
+def test_two_fast_regions_stay_up_when_one_is_slow() -> None:
+    result = aggregate(
+        [
+            _obs("eu-west-1", slow=True),
+            _obs("us-west-2"),
+            _obs("us-east-1"),
+        ],
+        now=NOW,
+    )
+
+    assert result.status == "up"
+    assert result.up == ("us-west-2", "us-east-1")
+    assert result.degraded == ("eu-west-1",)
+    assert result.down == ()
+
+
+def test_one_fast_and_one_slow_with_a_gap_is_degraded() -> None:
+    result = aggregate([_obs("us-west-2"), _obs("us-east-1", slow=True)], now=NOW)
+
+    assert result.status == "degraded"
+    assert result.up == ("us-west-2",)
+    assert result.degraded == ("us-east-1",)
+    assert result.missing == ("eu-west-1",)
+
+
+def test_one_slow_region_alone_is_unknown() -> None:
+    result = aggregate([_obs("us-west-2", slow=True)], now=NOW)
+
+    assert result.status == "unknown"
+    assert result.degraded == ("us-west-2",)
+    assert result.up == ()
+    assert result.missing == ("us-east-1", "eu-west-1")
+
+
+def test_two_failures_stay_down_when_the_other_region_is_slow() -> None:
+    result = aggregate(
+        [
+            _obs("us-west-2", ok=False),
+            _obs("us-east-1", ok=False),
+            _obs("eu-west-1", slow=True),
+        ],
+        now=NOW,
+    )
+
+    assert result.status == "down"
+    assert result.degraded == ("eu-west-1",)
+    assert result.up == ()
+    assert result.down == ("us-west-2", "us-east-1")
+
+
+def test_a_later_fast_sample_clears_slow() -> None:
+    result = aggregate(
+        [
+            _obs("us-west-2", slow=True, minutes_ago=2),
+            _obs("us-west-2", minutes_ago=1),
+            _obs("us-east-1"),
+            _obs("eu-west-1", ok=False),
+        ],
+        now=NOW,
+    )
+
+    assert result.status == "up"
+    assert result.up == ("us-west-2", "us-east-1")
+    assert result.degraded == ()
+    assert result.down == ("eu-west-1",)
