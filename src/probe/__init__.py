@@ -2,7 +2,7 @@
 
 A timeout or a connection failure is tried once more. They store each
 observation, read a quorum, publish it, and notify when an endpoint moves
-between up and down.
+between up, degraded, and down.
 """
 
 from probe.checker import ProbeResult, check_url

@@ -3,8 +3,8 @@
 The publisher runs once a minute, queries probe-results, and writes
 ``index.html`` and ``status.json``. The bucket is not public. CloudFront
 reads it with origin access control. The same function publishes to an
-SNS topic when a quorum moves between up and down. The topic has no
-subscription.
+SNS topic when a quorum moves between up, degraded, and down. The topic
+has no subscription.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ class StatusPageStack(Stack):
     may call ``s3:PutObject`` on ``status.json`` and ``index.html`` only,
     and ``dynamodb:Query`` on the us-east-1 replica of ``probe-results``.
     It may also ``GetItem``, ``PutItem``, and ``UpdateItem`` that replica,
-    for the last up or down, and ``sns:Publish`` on ``status-changes``
+    for the last up, degraded, or down, and ``sns:Publish`` on ``status-changes``
     only. The table ARN is built from the name, this stack's account, and
     us-east-1, so the stack does not import the table. The bucket blocks
     public access, encrypts with an S3-managed key, and denies requests
@@ -131,7 +131,7 @@ class StatusPageStack(Stack):
             },
             log_group=log_group,
             description=(
-                "Query probe-results, publish the status page, and notify on an up or down change."
+                "Query probe-results, publish the status page, and notify when that status changes."
             ),
         )
         # SSE-S3 needs no KMS grant. PutObject does not cover the bucket

@@ -1,16 +1,16 @@
-"""Publish when a quorum moves between up and down.
+"""Publish when a quorum moves between up, degraded, and down.
 
-The last up or down for an endpoint is one item in ``probe-results``.
+The last of those statuses for an endpoint is one item in ``probe-results``.
 Its sort key sorts before every observation key, so the freshness query
 does not return it. The item has no ``ttl``, so the table does not expire
-it. Unknown is not stored and does not clear a stored up or down.
+it. Unknown is not stored and does not clear a stored up, degraded, or down.
 
-The first up or down is stored and not published. The same status later
-is not published. A change is a conditional update that succeeds only
-while the stored status is still the previous one. Only that caller
-publishes. A retry finds the new status, or loses the condition, and
-does not publish again. If publishing raises, the previous status is
-written back under the same kind of condition, and the exception
+The first up, degraded, or down is stored and not published. The same
+status later is not published. A change is a conditional update that
+succeeds only while the stored status is still the previous one. Only
+that caller publishes. A retry finds the new status, or loses the
+condition, and does not publish again. If publishing raises, the previous
+status is written back under the same kind of condition, and the exception
 propagates so the retry can send the change.
 """
 
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 # freshness query bounds are observation times, so this item is outside
 # that range.
 STATUS_SORT_KEY = "#status"
-_ALERT_STATUSES = ("up", "down")
+_ALERT_STATUSES = ("up", "degraded", "down")
 _CONDITION_FAILED = "ConditionalCheckFailedException"
 
 
@@ -56,7 +56,7 @@ def claim_transition(
     """Store ``status`` and return a change only when this caller claimed it.
 
     Unknown returns None without reading. A missing item is inserted and
-    returns None: there is no previous up or down to compare. A matching
+    returns None: there is no previous status to compare. A matching
     stored status returns None without writing. A conditional failure
     means another invocation wrote first, so this one does not publish.
     """

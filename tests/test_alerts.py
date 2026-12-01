@@ -117,18 +117,21 @@ def test_status_sort_key_sorts_before_an_observation_key() -> None:
     assert STATUS_SORT_KEY < "2026-11-19T13:20:00.000000Z#us-east-1"
 
 
-def test_first_observation_is_recorded_and_not_published(aws_credentials: None) -> None:
+@pytest.mark.parametrize("status", ["up", "degraded"])
+def test_first_observation_is_recorded_and_not_published(
+    aws_credentials: None, status: str
+) -> None:
     topic = _Topic()
     with mock_aws():
         table = _create_results_table()
-        published = notify_transitions(table, topic, TOPIC, [(URL, "up")], now=NOW)
+        published = notify_transitions(table, topic, TOPIC, [(URL, status)], now=NOW)
         item = _stored(table, URL)
-        again = notify_transitions(table, topic, TOPIC, [(URL, "up")], now=NOW)
+        again = notify_transitions(table, topic, TOPIC, [(URL, status)], now=NOW)
 
     assert published == []
     assert again == []
     assert topic.calls == []
-    assert item["status"] == "up"
+    assert item["status"] == status
     assert item["updated_at"] == "2026-11-19T13:20:00.000000Z"
 
 
@@ -162,8 +165,18 @@ def test_unknown_does_not_publish_or_replace_the_stored_status(aws_credentials: 
     assert len(topic.calls) == 1
 
 
-@pytest.mark.parametrize(("previous", "status"), [("up", "down"), ("down", "up")])
-def test_a_change_between_up_and_down_is_published_once(
+@pytest.mark.parametrize(
+    ("previous", "status"),
+    [
+        ("up", "down"),
+        ("down", "up"),
+        ("up", "degraded"),
+        ("degraded", "down"),
+        ("degraded", "up"),
+        ("down", "degraded"),
+    ],
+)
+def test_a_change_between_stored_statuses_is_published_once(
     aws_credentials: None, previous: str, status: str
 ) -> None:
     topic = _Topic()
@@ -196,6 +209,22 @@ def test_a_change_between_up_and_down_is_published_once(
         "at": "2026-11-19T13:20:00.000000Z",
     }
     assert item["status"] == status
+
+
+def test_unknown_does_not_replace_a_stored_degraded(aws_credentials: None) -> None:
+    topic = _Topic()
+    with mock_aws():
+        table = _create_results_table()
+        _seed(table, URL, "degraded")
+        skipped = notify_transitions(table, topic, TOPIC, [(URL, "unknown")], now=NOW)
+        item = _stored(table, URL)
+        published = notify_transitions(table, topic, TOPIC, [(URL, "down")], now=NOW)
+
+    assert skipped == []
+    assert item["status"] == "degraded"
+    assert item["updated_at"] == SEEDED_AT
+    assert [(change.previous, change.status) for change in published] == [("degraded", "down")]
+    assert topic.calls[0]["Subject"] == "status degraded -> down"
 
 
 def test_a_failed_publish_restores_the_previous_status(aws_credentials: None) -> None:

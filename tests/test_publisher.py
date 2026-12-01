@@ -94,11 +94,20 @@ def _create_results_table() -> object:
     return resource.Table("probe-results")
 
 
-def _store(table: object, url: str, region: str, when: datetime, *, ok: bool) -> None:
+def _store(
+    table: object,
+    url: str,
+    region: str,
+    when: datetime,
+    *,
+    ok: bool,
+    slow: bool = False,
+) -> None:
     status_code = 200 if ok else 503
     error = None if ok else "HTTP 503"
+    latency_ms = 1500.0 if slow else 10.0
     write_observations(
-        [ProbeResult(url, status_code, 10.0, ok, error)],
+        [ProbeResult(url, status_code, latency_ms, ok, error, slow=slow)],
         table,
         region=region,
         observed_at=when,
@@ -139,6 +148,7 @@ def test_status_document_keeps_caller_order_and_region_lists() -> None:
                 "endpoint": DOWN,
                 "status": "down",
                 "up": [],
+                "degraded": [],
                 "down": ["us-west-2", "us-east-1"],
                 "missing": ["eu-west-1"],
             },
@@ -146,11 +156,41 @@ def test_status_document_keeps_caller_order_and_region_lists() -> None:
                 "endpoint": UP,
                 "status": "up",
                 "up": ["us-west-2", "eu-west-1"],
+                "degraded": [],
                 "down": [],
                 "missing": ["us-east-1"],
             },
         ],
     }
+
+
+def test_status_document_lists_the_slow_regions() -> None:
+    document = status_document(
+        [
+            (
+                UP,
+                QuorumResult(
+                    status="degraded",
+                    up=("eu-west-1",),
+                    down=(),
+                    missing=(),
+                    degraded=("us-west-2", "us-east-1"),
+                ),
+            )
+        ],
+        generated_at=NOW,
+    )
+
+    assert document["endpoints"] == [
+        {
+            "endpoint": UP,
+            "status": "degraded",
+            "up": ["eu-west-1"],
+            "degraded": ["us-west-2", "us-east-1"],
+            "down": [],
+            "missing": [],
+        }
+    ]
 
 
 def test_render_status_json_is_pretty_and_stable() -> None:
@@ -162,6 +202,7 @@ def test_render_status_json_is_pretty_and_stable() -> None:
       "endpoint": "https://down.example/health",
       "status": "down",
       "up": [],
+      "degraded": [],
       "down": [
         "us-west-2",
         "us-east-1"
@@ -177,6 +218,7 @@ def test_render_status_json_is_pretty_and_stable() -> None:
         "us-west-2",
         "eu-west-1"
       ],
+      "degraded": [],
       "down": [],
       "missing": [
         "us-east-1"
@@ -194,6 +236,8 @@ def test_index_html_fetches_status_json_and_does_not_embed_it() -> None:
     assert "innerHTML" not in INDEX_HTML
     assert "https://" not in INDEX_HTML
     assert "generated_at" in INDEX_HTML
+    assert "<th>Degraded</th>" in INDEX_HTML
+    assert ".degraded { color: #a60; }" in INDEX_HTML
 
 
 def test_publish_writes_the_page_then_the_status() -> None:
@@ -236,6 +280,7 @@ def test_collect_status_uses_the_quorum(aws_credentials: None) -> None:
                 "endpoint": UP,
                 "status": "up",
                 "up": ["us-west-2", "us-east-1"],
+                "degraded": [],
                 "down": [],
                 "missing": ["eu-west-1"],
             },
@@ -243,6 +288,7 @@ def test_collect_status_uses_the_quorum(aws_credentials: None) -> None:
                 "endpoint": UNKNOWN,
                 "status": "unknown",
                 "up": [],
+                "degraded": [],
                 "down": ["eu-west-1"],
                 "missing": ["us-west-2", "us-east-1"],
             },
@@ -250,11 +296,33 @@ def test_collect_status_uses_the_quorum(aws_credentials: None) -> None:
                 "endpoint": DOWN,
                 "status": "down",
                 "up": [],
+                "degraded": [],
                 "down": ["us-west-2", "us-east-1"],
                 "missing": ["eu-west-1"],
             },
         ],
     }
+
+
+def test_collect_status_degrades_a_slow_majority(aws_credentials: None) -> None:
+    when = NOW - timedelta(minutes=1)
+    with mock_aws():
+        table = _create_results_table()
+        _store(table, UP, "us-west-2", when, ok=True, slow=True)
+        _store(table, UP, "us-east-1", when, ok=True, slow=True)
+        _store(table, UP, "eu-west-1", when, ok=False)
+        document = collect_status(table, [UP], now=NOW)
+
+    assert document["endpoints"] == [
+        {
+            "endpoint": UP,
+            "status": "degraded",
+            "up": [],
+            "degraded": ["us-west-2", "us-east-1"],
+            "down": ["eu-west-1"],
+            "missing": [],
+        }
+    ]
 
 
 def test_handler_publishes_the_configured_endpoints(
@@ -413,6 +481,45 @@ def test_handler_sends_one_message_when_the_quorum_changes(
     assert [call["Subject"] for call in topic.calls] == ["status up -> down"]
     assert json.loads(topic.calls[0]["Message"])["endpoint"] == UP
     assert page["Body"].read() == INDEX_HTML.encode("utf-8")
+
+
+def test_handler_notifies_once_when_the_quorum_becomes_degraded(
+    aws_credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TABLE_NAME", "probe-results")
+    monkeypatch.setenv("TABLE_REGION", "us-east-1")
+    monkeypatch.setenv("BUCKET_NAME", "status-site")
+    monkeypatch.setenv("ENDPOINTS", UP)
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("TOPIC_ARN", "arn:aws:sns:us-east-1:123456789012:status-changes")
+    topic = _Topic()
+    observed = NOW - timedelta(seconds=30)
+    with mock_aws():
+        clear_cached_resources()
+        table = _create_results_table()
+        _store(table, UP, "us-west-2", observed, ok=True, slow=True)
+        _store(table, UP, "us-east-1", observed, ok=True, slow=True)
+        table.put_item(
+            Item={
+                "pk": UP,
+                "sk": STATUS_SORT_KEY,
+                "status": "up",
+                "updated_at": "2026-11-18T13:00:00.000000Z",
+            }
+        )
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="status-site")
+        with (
+            patch("probe.publisher.datetime", _Clock),
+            patch("probe.publisher._sns_client", return_value=topic),
+        ):
+            first = handler({}, None)
+            second = handler({}, None)
+
+    assert first["endpoints"][0]["status"] == "degraded"
+    assert first["endpoints"][0]["degraded"] == ["us-west-2", "us-east-1"]
+    assert second["endpoints"][0]["status"] == "degraded"
+    assert [call["Subject"] for call in topic.calls] == ["status up -> degraded"]
 
 
 def test_handler_keeps_the_page_when_the_notification_fails(

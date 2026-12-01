@@ -37,7 +37,7 @@ Prices checked 2026-11-21.
 | Retention | 7 days |
 | Page views | 1,000 a month, assumed |
 | Viewer group | us, inside Price Class 100 |
-| Page objects | index.html 2009 bytes, status.json 272 bytes |
+| Page objects | index.html 2112 bytes, status.json 294 bytes |
 | S3 writes | 2 puts a minute, the page and the JSON |
 | S3 reads | 2 gets a page view, assumed cache misses |
 | Status changes | 0 a month, assumed, no subscription |
@@ -58,7 +58,7 @@ Prices checked 2026-11-21.
 | SNS | $0.0000 | $0.0000 |
 | **Total** | **$1.0276** | **$0.8679** |
 
-If every scheduled invocation ran for its 20 second timeout, the list price would be $8.1106 and the price after allowances would be $1.4012.
+If every scheduled invocation ran for its 20 second timeout, the list price would be $8.1107 and the price after allowances would be $1.4012.
 ```
 
 The month is 30 days, which is the month the Lambda pricing examples use. One rule then fires 43,200 times.
@@ -67,7 +67,7 @@ A probe's billed duration is assumed to be 300 ms, and the publisher's 400 ms. O
 
 A page view is one HTTPS request for `index.html` and one for `status.json`. The viewer is in the United States, Mexico, and Canada group, which price class 100 includes. The other group in that price class, Europe, Israel, and Türkiye, has a higher request price. Passing `viewer="europe"` uses it. The cache holds an object for at most 60 seconds, and the estimate treats every view as a miss, so each view is also two S3 GETs. Data transferred from S3 to CloudFront is free.
 
-A steady month has no change from up to down or from down to up. The first up or down is stored and is not published. Later minutes with the same status do not write that item and do not publish. The publisher still reads it every minute.
+A steady month has no move between up, degraded, and down. The first of those is stored and is not published. Later minutes with the same status do not write that item and do not publish. The publisher still reads it every minute.
 
 ## How the units are counted
 
