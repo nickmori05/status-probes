@@ -77,8 +77,28 @@ def test_to_item_sets_pk_sk_and_ttl() -> None:
     assert item["status_code"] is None
     assert item["latency_ms"] == Decimal("12.5")
     assert item["ok"] is False
+    assert item["slow"] is False
     assert item["error"] == "timed out"
     assert item["region"] == "eu-west-1"
+
+
+def test_to_item_records_a_slow_success() -> None:
+    observed = datetime(2026, 11, 15, 13, 20, 1, 250000, tzinfo=UTC)
+    result = ProbeResult(
+        url="https://example.com/health",
+        status_code=200,
+        latency_ms=1500.0,
+        ok=True,
+        slow=True,
+    )
+
+    item = to_item(result, region="us-west-2", observed_at=observed)
+
+    assert item["ok"] is True
+    assert item["slow"] is True
+    assert item["latency_ms"] == Decimal("1500.0")
+    assert item["error"] is None
+    assert item["sk"] == "2026-11-15T13:20:01.250000Z#us-west-2"
 
 
 def test_to_item_retention_days_moves_ttl() -> None:
@@ -122,6 +142,32 @@ def test_handler_writes_one_observation(
     assert item["ok"] is True
     assert item["error"] is None
     assert before + 86400 <= int(item["ttl"]) <= after + 86400
+
+
+def test_handler_stores_a_slow_success(
+    aws_credentials: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TABLE_NAME", "probe-results")
+    monkeypatch.setenv("TABLE_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.setenv("LATENCY_THRESHOLD_MS", "1000")
+    monkeypatch.setenv("ENDPOINTS", "https://example.com/health")
+    clocks = iter([0.0, 1.5])
+    with mock_aws():
+        clear_cached_resources()
+        table = _create_results_table()
+        with patch("probe.checker.time.perf_counter", side_effect=lambda: next(clocks)):
+            with patch("probe.checker.urllib.request.urlopen", return_value=_Response(200)):
+                payload = handler({}, None)
+        items = table.scan()["Items"]
+
+    assert payload["results"][0]["slow"] is True
+    assert len(items) == 1
+    assert items[0]["ok"] is True
+    assert items[0]["slow"] is True
+    assert items[0]["latency_ms"] == Decimal("1500.0")
+    assert items[0]["error"] is None
+    assert "attempts" not in items[0]
 
 
 def test_handler_writes_each_endpoint(

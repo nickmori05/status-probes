@@ -38,13 +38,20 @@ def sort_key_bounds(start: datetime, end: datetime) -> tuple[str, str]:
 
 
 def observation_from_item(item: dict[str, object]) -> Observation:
-    """One stored item. ``sk`` supplies the time and the region."""
+    """One stored item. ``sk`` supplies the time and the region.
+
+    ``slow`` is the flag the probe stored. An item written before that
+    flag existed has no attribute, and that sample is not slow.
+    """
     sk = item.get("sk")
     ok = item.get("ok")
     if not isinstance(sk, str) or not isinstance(ok, bool):
         raise ValueError("probe item needs a string sk and a bool ok")
+    slow = item["slow"] if "slow" in item else False
+    if not isinstance(slow, bool):
+        raise ValueError("probe item slow must be a bool")
     observed_at, region = _parse_sort_key(sk)
-    return Observation(region=region, observed_at=observed_at, ok=ok)
+    return Observation(region=region, observed_at=observed_at, ok=ok, slow=slow)
 
 
 def query_observations(
@@ -118,6 +125,7 @@ def _payload(endpoint: str, result: QuorumResult) -> dict[str, object]:
         "endpoint": endpoint,
         "status": result.status,
         "up": list(result.up),
+        "degraded": list(result.degraded),
         "down": list(result.down),
         "missing": list(result.missing),
     }

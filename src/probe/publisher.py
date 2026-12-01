@@ -1,14 +1,15 @@
 """Publish the quorum for each configured endpoint as a static page.
 
 ``status.json`` is the generated time and, for each endpoint, the status
-and the regions that voted. ``index.html`` fetches that file. It does not
-embed the status. The handler writes the page first, then the JSON, so a
-failed query leaves the previous objects in place. A failed write is
-logged and re-raised.
+and the regions that voted up, degraded, down, or had no fresh
+observation. ``index.html`` fetches that file. It does not embed the
+status. The handler writes the page first, then the JSON, so a failed
+query leaves the previous objects in place. A failed write is logged and
+re-raised.
 
-After both objects are written, the handler records each up or down and
-publishes to SNS when that status changes. A failed notification is
-logged and re-raised. The page for that minute is already in the bucket.
+After both objects are written, the handler records each up, degraded, or
+down and publishes to SNS when that status changes. A failed notification
+is logged and re-raised. The page for that minute is already in the bucket.
 A retry sends the notification only if the change was not already sent.
 
 The handler does not invoke the quorum function. It calls the same query
@@ -75,6 +76,7 @@ INDEX_HTML = """\
       border-bottom: 1px solid #ccc;
     }
     .up { color: #070; }
+    .degraded { color: #a60; }
     .down { color: #900; }
     .unknown { color: #555; }
   </style>
@@ -88,6 +90,7 @@ INDEX_HTML = """\
         <th>Endpoint</th>
         <th>Status</th>
         <th>Up</th>
+        <th>Degraded</th>
         <th>Down</th>
         <th>Missing</th>
       </tr>
@@ -111,6 +114,7 @@ INDEX_HTML = """\
             item.endpoint,
             item.status,
             (item.up || []).join(", "),
+            (item.degraded || []).join(", "),
             (item.down || []).join(", "),
             (item.missing || []).join(", ")
           ];
@@ -152,6 +156,7 @@ def status_document(
                 "endpoint": endpoint,
                 "status": result.status,
                 "up": list(result.up),
+                "degraded": list(result.degraded),
                 "down": list(result.down),
                 "missing": list(result.missing),
             }

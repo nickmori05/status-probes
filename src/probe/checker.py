@@ -2,7 +2,7 @@
 
 A timeout or a connection failure is classified and tried again. An HTTP
 response, including an error status, is not. The returned observation is
-the last attempt.
+the last attempt. An ok response slower than the latency threshold is slow.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 USER_AGENT = "status-probes/0.1"
@@ -20,6 +20,9 @@ DEFAULT_TIMEOUT_SECONDS = 5.0
 # stay inside the probe function's 20 second timeout for a single endpoint.
 DEFAULT_ATTEMPTS = 2
 DEFAULT_BACKOFF_SECONDS = 0.25
+# An ok response slower than this is slow. A latency equal to it is not.
+# The probe stack sets the same number. Nothing is deployed.
+DEFAULT_LATENCY_THRESHOLD_MS = 1000.0
 
 ErrorKind = Literal["timeout", "connection", "http"]
 
@@ -31,7 +34,8 @@ class ProbeResult:
     ``attempts`` counts GETs, including a failed one that was tried again.
     ``error_kind`` is set when the last attempt failed. ``error`` is the
     stored form of that failure: ``timeout``, ``connection:`` and the reason,
-    or ``HTTP`` and the status code.
+    or ``HTTP`` and the status code. ``slow`` is true only for an ok response
+    whose latency is greater than the threshold. A failure is not slow.
     """
 
     url: str
@@ -41,6 +45,7 @@ class ProbeResult:
     error: str | None = None
     error_kind: ErrorKind | None = None
     attempts: int = 1
+    slow: bool = False
 
 
 def check_url(
@@ -50,6 +55,7 @@ def check_url(
     attempts: int = DEFAULT_ATTEMPTS,
     backoff: float = DEFAULT_BACKOFF_SECONDS,
     sleep: Callable[[float], None] | None = None,
+    latency_threshold_ms: float = DEFAULT_LATENCY_THRESHOLD_MS,
 ) -> ProbeResult:
     """GET ``url`` and return the status code plus latency to response headers.
 
@@ -58,7 +64,10 @@ def check_url(
     is tried again, up to ``attempts``. The wait before the second attempt
     is ``backoff`` seconds, and it doubles before each attempt after that.
     The result is the last attempt. Its latency is that attempt's time to
-    headers and does not include earlier attempts or the wait.
+    headers and does not include earlier attempts or the wait. That result
+    is slow when it is ok and the latency is greater than
+    ``latency_threshold_ms``. A latency equal to the threshold is not slow,
+    and a failure is not slow.
     """
     if attempts < 1:
         raise ValueError("attempts must be at least 1")
@@ -66,14 +75,16 @@ def check_url(
         raise ValueError("timeout must be positive")
     if backoff < 0:
         raise ValueError("backoff must be zero or positive")
+    if latency_threshold_ms <= 0:
+        raise ValueError("latency threshold must be positive")
 
     pause = time.sleep if sleep is None else sleep
-    result = _one_attempt(url, timeout, 1)
+    result = _mark_slow(_one_attempt(url, timeout, 1), latency_threshold_ms)
     for attempt in range(1, attempts):
         if result.status_code is not None:
             return result
         pause(backoff * (2 ** (attempt - 1)))
-        result = _one_attempt(url, timeout, attempt + 1)
+        result = _mark_slow(_one_attempt(url, timeout, attempt + 1), latency_threshold_ms)
     return result
 
 
@@ -133,6 +144,13 @@ def _transport_error(kind: Literal["timeout", "connection"], exc: BaseException)
         return "timeout"
     reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
     return f"connection: {reason}"
+
+
+def _mark_slow(result: ProbeResult, threshold_ms: float) -> ProbeResult:
+    """Set ``slow`` when an ok response is past ``threshold_ms``."""
+    if result.ok and result.latency_ms > threshold_ms:
+        return replace(result, slow=True)
+    return result
 
 
 def _elapsed_ms(started: float) -> float:

@@ -32,12 +32,12 @@ Prices checked 2026-11-21.
 | Publisher duration | 400 ms, assumed |
 | Quorum invocations | 0, it has no schedule |
 | Endpoints | 1 |
-| Observation item | 118 bytes, under 1 KB |
-| Stored observation | 266 bytes, with overhead |
+| Observation item | 123 bytes, under 1 KB |
+| Stored observation | 271 bytes, with overhead |
 | Retention | 7 days |
 | Page views | 1,000 a month, assumed |
 | Viewer group | us, inside Price Class 100 |
-| Page objects | index.html 2009 bytes, status.json 272 bytes |
+| Page objects | index.html 2112 bytes, status.json 294 bytes |
 | S3 writes | 2 puts a minute, the page and the JSON |
 | S3 reads | 2 gets a page view, assumed cache misses |
 | Status changes | 0 a month, assumed, no subscription |
@@ -52,13 +52,13 @@ Prices checked 2026-11-21.
 | DynamoDB reads us-east-1 | $0.0081 | $0.0081 |
 | DynamoDB storage us-west-2 | $0.0034 | $0.0015 |
 | DynamoDB storage us-east-1 | $0.0034 | $0.0015 |
-| DynamoDB storage eu-west-1 | $0.0038 | $0.0016 |
+| DynamoDB storage eu-west-1 | $0.0038 | $0.0017 |
 | S3 | $0.4328 | $0.4328 |
 | CloudFront | $0.0022 | $0.0000 |
 | SNS | $0.0000 | $0.0000 |
-| **Total** | **$1.0274** | **$0.8678** |
+| **Total** | **$1.0276** | **$0.8679** |
 
-If every scheduled invocation ran for its 20 second timeout, the list price would be $8.1104 and the price after allowances would be $1.4012.
+If every scheduled invocation ran for its 20 second timeout, the list price would be $8.1107 and the price after allowances would be $1.4012.
 ```
 
 The month is 30 days, which is the month the Lambda pricing examples use. One rule then fires 43,200 times.
@@ -67,11 +67,11 @@ A probe's billed duration is assumed to be 300 ms, and the publisher's 400 ms. O
 
 A page view is one HTTPS request for `index.html` and one for `status.json`. The viewer is in the United States, Mexico, and Canada group, which price class 100 includes. The other group in that price class, Europe, Israel, and Türkiye, has a higher request price. Passing `viewer="europe"` uses it. The cache holds an object for at most 60 seconds, and the estimate treats every view as a miss, so each view is also two S3 GETs. Data transferred from S3 to CloudFront is free.
 
-A steady month has no change from up to down or from down to up. The first up or down is stored and is not published. Later minutes with the same status do not write that item and do not publish. The publisher still reads it every minute.
+A steady month has no move between up, degraded, and down. The first of those is stored and is not published. Later minutes with the same status do not write that item and do not publish. The publisher still reads it every minute.
 
 ## How the units are counted
 
-Each probe writes one item per endpoint per minute to the replica beside it. The item is the shape `probe.writer.to_item` builds for a successful check of `https://example.com`: a 118 byte item, which is one write unit. [Item sizes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CapacityUnitCalculations.html) sizes strings as their UTF-8 bytes, numbers as about one byte per two significant digits plus one byte, and a Boolean or null as one byte, all plus the attribute name. For storage, that page adds 100 bytes per item, and another 48 bytes for a global table. Request units do not include that overhead. A stored observation is 266 bytes. Seven days of observations from three regions, plus one status item, is what each replica holds.
+Each probe writes one item per endpoint per minute to the replica beside it. The item is the shape `probe.writer.to_item` builds for a successful check of `https://example.com`: a 123 byte item, which is one write unit. [Item sizes](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/CapacityUnitCalculations.html) sizes strings as their UTF-8 bytes, numbers as about one byte per two significant digits plus one byte, and a Boolean or null as one byte, all plus the attribute name. For storage, that page adds 100 bytes per item, and another 48 bytes for a global table. Request units do not include that overhead. A stored observation is 271 bytes. Seven days of observations from three regions, plus one status item, is what each replica holds.
 
 A write to a global table is a replicated write request unit in every replica, including the region that took the write. [Global table billing](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-billing.html) says there is no cross-Region data transfer charge for that copy. This table has no global secondary index, so there is no separate single-region write unit. Ireland's replicated write price is higher than the two US regions, which is why the eu-west-1 line is larger.
 

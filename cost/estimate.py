@@ -121,8 +121,8 @@ class Assumptions:
     retention_days: int = 7
     freshness_minutes: int = 3
     page_views: int = 1000
-    html_bytes: int = 2009
-    json_bytes: int = 272
+    html_bytes: int = 2112
+    json_bytes: int = 294
     status_changes: int = 0
     # Viewer edge group inside Price Class 100. "europe" uses the other rate.
     viewer: str = "us"
@@ -189,7 +189,8 @@ def observation_item_bytes(
 ) -> int:
     """Attribute bytes of one successful observation. Under 1 KB, so one write unit.
 
-    ``error`` is null on success. The names and types are ``probe.writer.to_item``.
+    ``error`` is null on success. ``slow`` is a bool. The names and types are
+    ``probe.writer.to_item``.
     """
     strings = {
         "pk": url,
@@ -201,6 +202,7 @@ def observation_item_bytes(
     size += len("latency_ms") + number_bytes(significant_digits(latency))
     size += len("ttl") + number_bytes(10)
     size += len("ok") + 1
+    size += len("slow") + 1
     size += len("error") + 1
     return size
 
@@ -208,9 +210,10 @@ def observation_item_bytes(
 def estimate(assumptions: Assumptions | None = None) -> Estimate:
     """Price one steady month of the default stack.
 
-    A steady month has no status transition. The first up or down is stored
-    and not published, and a later minute with the same status does not write
-    that item again and does not publish. Reads still happen every minute.
+    A steady month has no move between up, degraded, and down. The first of
+    those is stored and not published, and a later minute with the same
+    status does not write that item again and does not publish. Reads still
+    happen every minute.
     """
     assumptions = assumptions or Assumptions()
     if assumptions.viewer not in CLOUDFRONT_HTTPS_PER_10K:

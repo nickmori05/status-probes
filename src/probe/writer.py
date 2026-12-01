@@ -63,13 +63,17 @@ def to_item(
     observed_at: datetime,
     retention_days: int = DEFAULT_RETENTION_DAYS,
 ) -> dict[str, object]:
-    """One observation as a DynamoDB item. Numbers stay exact (``Decimal``)."""
+    """One observation as a DynamoDB item. Numbers stay exact (``Decimal``).
+
+    ``slow`` is the checker's flag. This function does not apply a threshold.
+    """
     return {
         "pk": result.url,
         "sk": observation_sort_key(observed_at, region),
         "status_code": result.status_code,
         "latency_ms": Decimal(str(result.latency_ms)),
         "ok": result.ok,
+        "slow": result.slow,
         "error": result.error,
         "region": region,
         "ttl": ttl_epoch(observed_at, retention_days),

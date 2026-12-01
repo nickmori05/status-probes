@@ -22,10 +22,11 @@ from probe.quorum import QuorumResult
 
 def test_observation_is_one_write_unit() -> None:
     size = observation_item_bytes()
-    # pk, sk, region, a trimmed status code and latency, a 10-digit ttl, ok, null error.
+    # pk, sk, region, a trimmed status code and latency, a 10-digit ttl,
+    # ok, slow, and a null error.
     assert significant_digits("200") == 1
     assert significant_digits("150.0") == 2
-    assert size == 118
+    assert size == 123
     assert size < 1024
 
 
