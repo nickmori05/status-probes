@@ -189,7 +189,8 @@ def observation_item_bytes(
 ) -> int:
     """Attribute bytes of one successful observation. Under 1 KB, so one write unit.
 
-    ``error`` is null on success. The names and types are ``probe.writer.to_item``.
+    ``error`` is null on success. ``slow`` is a bool. The names and types are
+    ``probe.writer.to_item``.
     """
     strings = {
         "pk": url,
@@ -201,6 +202,7 @@ def observation_item_bytes(
     size += len("latency_ms") + number_bytes(significant_digits(latency))
     size += len("ttl") + number_bytes(10)
     size += len("ok") + 1
+    size += len("slow") + 1
     size += len("error") + 1
     return size
 

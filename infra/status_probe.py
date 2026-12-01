@@ -65,6 +65,9 @@ class StatusProbeStack(Stack):
                 "ENDPOINTS": endpoints,
                 "TABLE_NAME": TABLE_NAME,
                 "TABLE_REGION": table_region,
+                # 1000 matches probe.checker.DEFAULT_LATENCY_THRESHOLD_MS.
+                # This stack does not import that module.
+                "LATENCY_THRESHOLD_MS": "1000",
             },
             log_group=log_group,
             description=(

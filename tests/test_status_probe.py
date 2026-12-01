@@ -9,6 +9,8 @@ import pytest
 from aws_cdk.assertions import Template
 from infra.status_probe import StatusProbeStack
 
+from probe.checker import DEFAULT_LATENCY_THRESHOLD_MS
+
 ACCOUNT = "123456789012"
 PROBE_REGIONS = ("us-west-2", "us-east-1", "eu-west-1")
 
@@ -59,7 +61,9 @@ def test_probe_writes_the_replica_in_its_own_region(region: str) -> None:
         "ENDPOINTS": "https://example.com,https://example.org",
         "TABLE_NAME": "probe-results",
         "TABLE_REGION": region,
+        "LATENCY_THRESHOLD_MS": "1000",
     }
+    assert float(variables["LATENCY_THRESHOLD_MS"]) == DEFAULT_LATENCY_THRESHOLD_MS
 
     statements = _statements(template)
     assert len(statements) == 1
