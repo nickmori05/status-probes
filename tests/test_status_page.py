@@ -1,4 +1,4 @@
-"""Synthesized status page: private bucket, OAC, the topic, and the publisher role."""
+"""Synthesized status page: private bucket, OAC, the topic, log retention, and the error alarm."""
 
 from __future__ import annotations
 
@@ -211,7 +211,6 @@ def test_status_change_topic_has_no_subscription() -> None:
     assert topic["Properties"]["TopicName"] == "status-changes"
     assert "KmsMasterKeyId" not in topic["Properties"]
     assert template.find_resources("AWS::SNS::Subscription") == {}
-    assert template.find_resources("AWS::SNS::TopicPolicy") == {}
 
     _function_id, function = _one(template, "AWS::Lambda::Function")
     assert function["Properties"]["Environment"]["Variables"]["TOPIC_ARN"] == {"Ref": topic_id}
@@ -246,3 +245,54 @@ def test_publisher_runs_once_a_minute() -> None:
     assert permission["Properties"]["Principal"] == "events.amazonaws.com"
     assert permission["Properties"]["Action"] == "lambda:InvokeFunction"
     assert permission["Properties"]["FunctionName"] == {"Fn::GetAtt": [function_id, "Arn"]}
+
+
+def test_publisher_logs_expire_after_two_weeks() -> None:
+    template = _template()
+    log_id, group = _one(template, "AWS::Logs::LogGroup")
+    assert group["Properties"]["LogGroupName"] == "/aws/lambda/status-publisher"
+    assert group["Properties"]["RetentionInDays"] == 14
+    assert group["DeletionPolicy"] == "Delete"
+    assert group["UpdateReplacePolicy"] == "Delete"
+
+    _function_id, function = _one(template, "AWS::Lambda::Function")
+    assert function["Properties"]["LoggingConfig"] == {"LogGroup": {"Ref": log_id}}
+    assert template.find_resources("Custom::LogRetention") == {}
+
+
+def test_publisher_error_alarm_notifies_the_status_topic() -> None:
+    template = _template()
+    topic_id, _topic = _one(template, "AWS::SNS::Topic")
+    function_id, _function = _one(template, "AWS::Lambda::Function")
+    alarm_id, alarm = _one(template, "AWS::CloudWatch::Alarm")
+    props = alarm["Properties"]
+    assert props["AlarmName"] == "status-publisher-errors"
+    assert props["AlarmDescription"] == (
+        "At least one status-publisher invocation failed in five minutes."
+    )
+    assert props["Namespace"] == "AWS/Lambda"
+    assert props["MetricName"] == "Errors"
+    assert props["Statistic"] == "Sum"
+    assert props["Period"] == 300
+    assert props["EvaluationPeriods"] == 1
+    assert props["Threshold"] == 1
+    assert props["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"
+    assert props["TreatMissingData"] == "notBreaching"
+    assert props["Dimensions"] == [{"Name": "FunctionName", "Value": {"Ref": function_id}}]
+    assert props["AlarmActions"] == [{"Ref": topic_id}]
+    assert "OKActions" not in props
+    assert "InsufficientDataActions" not in props
+
+    _policy_id, policy = _one(template, "AWS::SNS::TopicPolicy")
+    assert policy["Properties"]["Topics"] == [{"Ref": topic_id}]
+    statements = _statements(policy["Properties"]["PolicyDocument"])
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Sid"] == "AllowCloudWatchAlarm"
+    assert statement["Effect"] == "Allow"
+    assert statement["Principal"] == {"Service": "cloudwatch.amazonaws.com"}
+    assert _actions(statement) == ["sns:Publish"]
+    assert statement["Resource"] == {"Ref": topic_id}
+    assert statement["Condition"] == {
+        "ArnLike": {"aws:SourceArn": {"Fn::GetAtt": [alarm_id, "Arn"]}},
+    }

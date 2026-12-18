@@ -1,4 +1,4 @@
-"""Synthesized probe stack: the local replica's env vars and write policy. No AWS calls."""
+"""Synthesized probe stack: env vars, the write policy, log retention, and the error alarm."""
 
 from __future__ import annotations
 
@@ -75,6 +75,49 @@ def test_probe_writes_the_replica_in_its_own_region(region: str) -> None:
         f"arn:aws:dynamodb:{region}:{ACCOUNT}:table/probe-results"
     )
     assert "ImportValue" not in json.dumps(template.to_json())
+
+
+@pytest.mark.parametrize("region", PROBE_REGIONS)
+def test_probe_logs_expire_after_two_weeks(region: str) -> None:
+    template = _stack(region)
+    groups = template.find_resources("AWS::Logs::LogGroup")
+    assert len(groups) == 1
+    log_id, group = next(iter(groups.items()))
+    assert group["Properties"]["LogGroupName"] == "/aws/lambda/status-probe"
+    assert group["Properties"]["RetentionInDays"] == 14
+    assert group["DeletionPolicy"] == "Delete"
+    assert group["UpdateReplacePolicy"] == "Delete"
+
+    function = next(iter(template.find_resources("AWS::Lambda::Function").values()))
+    assert function["Properties"]["LoggingConfig"] == {"LogGroup": {"Ref": log_id}}
+    assert template.find_resources("Custom::LogRetention") == {}
+
+
+@pytest.mark.parametrize("region", PROBE_REGIONS)
+def test_probe_error_alarm_has_no_action(region: str) -> None:
+    template = _stack(region)
+    alarms = template.find_resources("AWS::CloudWatch::Alarm")
+    assert len(alarms) == 1
+    props = next(iter(alarms.values()))["Properties"]
+    function_id = next(iter(template.find_resources("AWS::Lambda::Function")))
+    assert props["AlarmName"] == "status-probe-errors"
+    assert props["AlarmDescription"] == (
+        "At least one status-probe invocation failed in five minutes."
+    )
+    assert props["Namespace"] == "AWS/Lambda"
+    assert props["MetricName"] == "Errors"
+    assert props["Statistic"] == "Sum"
+    assert props["Period"] == 300
+    assert props["EvaluationPeriods"] == 1
+    assert props["Threshold"] == 1
+    assert props["ComparisonOperator"] == "GreaterThanOrEqualToThreshold"
+    assert props["TreatMissingData"] == "notBreaching"
+    assert props["Dimensions"] == [{"Name": "FunctionName", "Value": {"Ref": function_id}}]
+    assert "AlarmActions" not in props
+    assert "OKActions" not in props
+    assert "InsufficientDataActions" not in props
+    assert template.find_resources("AWS::SNS::Topic") == {}
+    assert template.find_resources("AWS::SNS::TopicPolicy") == {}
 
 
 def test_probe_role_keeps_the_basic_execution_policy() -> None:

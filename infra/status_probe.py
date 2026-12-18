@@ -1,10 +1,16 @@
-"""A regional probe: one Lambda and a one-minute EventBridge rule."""
+"""A regional probe: one Lambda and a one-minute EventBridge rule.
+
+The log group is kept for 14 days. A CloudWatch alarm counts failed
+invocations. It has no action: the only topic is in us-east-1, and an
+alarm action has to be in the alarm's own region.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 from aws_cdk import ArnFormat, Duration, RemovalPolicy, Stack
+from aws_cdk import aws_cloudwatch as cloudwatch
 from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_iam as iam
@@ -24,7 +30,10 @@ class StatusProbeStack(Stack):
     The function writes each observation to the ``probe-results`` replica in
     this stack's region. The table ARN is built from the table name, this
     stack's account, and that region, so the stack does not import the table
-    and can be deployed on its own.
+    and can be deployed on its own. Logs go to ``/aws/lambda/status-probe``
+    and expire after 14 days. ``status-probe-errors`` is a Sum of Lambda
+    ``Errors`` over five minutes, with a threshold of one. The alarm does
+    not notify anyone.
     """
 
     def __init__(
@@ -91,3 +100,20 @@ class StatusProbeStack(Stack):
             description="Run the HTTP probe once a minute.",
         )
         rule.add_target(targets.LambdaFunction(self.probe))
+
+        # Errors counts failed invocations. A check that got a response is
+        # stored and does not raise, so a down endpoint does not trip this.
+        # There is no action. status-changes is in us-east-1, and CloudWatch
+        # can only notify a topic in the alarm's own region. This stack does
+        # not import that topic, including when the stack itself is us-east-1.
+        cloudwatch.Alarm(
+            self,
+            "ProbeErrors",
+            alarm_name=f"{FUNCTION_NAME}-errors",
+            alarm_description="At least one status-probe invocation failed in five minutes.",
+            metric=self.probe.metric_errors(period=Duration.minutes(5), statistic="Sum"),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
