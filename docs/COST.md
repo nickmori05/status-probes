@@ -122,6 +122,6 @@ The S3 pricing page, in the text checked on 2026-11-21, describes the $200 credi
 
 The four one-minute rules are `AWS::Events::Rule` on the default bus. EventBridge Scheduler is a different service. Its price on the [EventBridge pricing page](https://aws.amazon.com/eventbridge/pricing/) is 14 million free invocations a month, then $1.00 per million. The template does not create a Scheduler schedule, so that price is not used. The same page lists delivery to a service in the same account as free, and it does not publish a separate price for a schedule rule's own invocation. That invocation is left out of the total.
 
-Each function has a log group kept for two weeks. What the functions write depends on errors, and this estimate does not price log ingestion or storage.
+Each function has a log group kept for two weeks. What the functions write depends on errors, and this estimate does not price log ingestion or storage. The template also has four standard-resolution alarms, one on each probe and one on the publisher. Those alarms are not in the total.
 
 [Global table billing](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/global-tables-billing.html) says reads of the stream that global tables themselves make are not charged. Nothing else reads the stream.
