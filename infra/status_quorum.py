@@ -1,4 +1,8 @@
-"""A quorum reader in us-east-1. It queries probe-results and does not run on a timer."""
+"""A quorum reader in us-east-1. It queries probe-results and does not run on a timer.
+
+The log group is kept for 14 days. There is no alarm: the function is not
+on a schedule, and the caller sees a failed invocation.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +29,8 @@ class StatusQuorumStack(Stack):
     account, and us-east-1, so the stack does not import the table. Writes
     from the other regions are visible here after DynamoDB replicates
     them. There is no schedule. StatusPage publishes on a timer; this
-    function stays on demand.
+    function stays on demand. Logs go to ``/aws/lambda/status-quorum``
+    and expire after 14 days.
     """
 
     def __init__(self, scope: Construct, construct_id: str, **kwargs: object) -> None:

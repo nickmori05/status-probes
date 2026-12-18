@@ -1,4 +1,4 @@
-"""Synthesized quorum stack: table env vars and the query policy. No AWS calls."""
+"""Synthesized quorum stack: the query policy, no schedule, and log retention. No AWS calls."""
 
 from __future__ import annotations
 
@@ -75,6 +75,22 @@ def test_quorum_may_only_query_the_table() -> None:
     assert _arn_text(statement["Resource"]) == TABLE_ARN
     assert template.find_resources("AWS::Events::Rule") == {}
     assert "ImportValue" not in json.dumps(template.to_json())
+
+
+def test_quorum_logs_expire_after_two_weeks_and_there_is_no_alarm() -> None:
+    template = _template()
+    groups = template.find_resources("AWS::Logs::LogGroup")
+    assert len(groups) == 1
+    log_id, group = next(iter(groups.items()))
+    assert group["Properties"]["LogGroupName"] == "/aws/lambda/status-quorum"
+    assert group["Properties"]["RetentionInDays"] == 14
+    assert group["DeletionPolicy"] == "Delete"
+    assert group["UpdateReplacePolicy"] == "Delete"
+
+    function = next(iter(template.find_resources("AWS::Lambda::Function").values()))
+    assert function["Properties"]["LoggingConfig"] == {"LogGroup": {"Ref": log_id}}
+    assert template.find_resources("AWS::CloudWatch::Alarm") == {}
+    assert template.find_resources("Custom::LogRetention") == {}
 
 
 def test_quorum_role_keeps_the_basic_execution_policy() -> None:
