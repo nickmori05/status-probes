@@ -4,7 +4,8 @@ The publisher runs once a minute, queries probe-results, and writes
 ``index.html`` and ``status.json``. The bucket is not public. CloudFront
 reads it with origin access control. The same function publishes to an
 SNS topic when a quorum moves between up, degraded, and down. The topic
-has no subscription.
+has no subscription. The publisher's logs are kept for 14 days. A
+CloudWatch alarm on its errors publishes to that same topic.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 from aws_cdk import ArnFormat, Duration, RemovalPolicy, Stack
 from aws_cdk import aws_cloudfront as cloudfront
 from aws_cdk import aws_cloudfront_origins as origins
+from aws_cdk import aws_cloudwatch as cloudwatch
+from aws_cdk import aws_cloudwatch_actions as cloudwatch_actions
 from aws_cdk import aws_events as events
 from aws_cdk import aws_events_targets as targets
 from aws_cdk import aws_iam as iam
@@ -48,6 +51,10 @@ class StatusPageStack(Stack):
     public access, encrypts with an S3-managed key, and denies requests
     that are not SSL. CloudFront is the only reader, and it may only
     ``s3:GetObject``. The topic has no subscription and no KMS key.
+    Logs go to ``/aws/lambda/status-publisher`` and expire after 14 days.
+    ``status-publisher-errors`` is a Sum of Lambda ``Errors`` over five
+    minutes, with a threshold of one. The alarm action is this topic.
+    The topic policy lets CloudWatch publish, and only for this alarm.
     """
 
     def __init__(
@@ -178,3 +185,32 @@ class StatusPageStack(Stack):
             description="Publish the status page once a minute.",
         )
         rule.add_target(targets.LambdaFunction(self.publisher))
+
+        # Same metric as the probe alarm. This stack and the topic are both
+        # in us-east-1, so the action is allowed. A probe stack is not wired
+        # here: two of those regions are somewhere else, and an alarm action
+        # cannot leave its region.
+        publisher_errors = cloudwatch.Alarm(
+            self,
+            "PublisherErrors",
+            alarm_name=f"{FUNCTION_NAME}-errors",
+            alarm_description="At least one status-publisher invocation failed in five minutes.",
+            metric=self.publisher.metric_errors(period=Duration.minutes(5), statistic="Sum"),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        publisher_errors.add_alarm_action(cloudwatch_actions.SnsAction(topic))
+        # CloudWatch is not the function. The function's identity policy is
+        # what lets it publish a status change. This statement is what lets
+        # the alarm publish, and only when the source is this alarm.
+        topic.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="AllowCloudWatchAlarm",
+                principals=[iam.ServicePrincipal("cloudwatch.amazonaws.com")],
+                actions=["sns:Publish"],
+                resources=[topic.topic_arn],
+                conditions={"ArnLike": {"aws:SourceArn": publisher_errors.alarm_arn}},
+            )
+        )
